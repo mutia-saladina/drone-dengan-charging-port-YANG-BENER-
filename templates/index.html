@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PX4 SITL Ground Control Station</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root { --bg:#eef2f5; --accent:#1769aa; --green:#198754; --red:#c0392b; --orange:#d97706; --muted:#667085; }
+    * { box-sizing:border-box; }
+    html,body,#map { margin:0; width:100%; height:100%; font-family:Arial,sans-serif; }
+    #map { position:absolute; inset:0; z-index:1; background:#e8edf0; }
+    .topbar { position:absolute; z-index:1000; top:12px; left:50%; transform:translateX(-50%); background:#17212b; color:#fff; padding:10px 18px; border-radius:8px; box-shadow:0 2px 10px #0003; font-weight:700; white-space:nowrap; }
+    .panel { position:absolute; z-index:1000; top:62px; width:310px; max-height:calc(100vh - 78px); overflow:auto; }
+    .panel.left { left:12px; } .panel.right { right:12px; }
+    .card { background:#fff; border-radius:9px; padding:13px; margin-bottom:10px; box-shadow:0 2px 9px #0002; }
+    h3 { margin:0 0 10px; font-size:15px; color:#243447; }
+    .telemetry { display:grid; grid-template-columns:1fr 1fr; gap:7px; font-size:12px; }
+    .metric { background:#f3f6f8; padding:8px; border-radius:6px; }
+    .metric b { display:block; color:#344054; margin-bottom:4px; }
+    .metric span { color:#1769aa; font-weight:700; overflow-wrap:anywhere; }
+    button { width:100%; border:0; border-radius:6px; padding:10px 9px; margin:4px 0; color:#fff; font-weight:700; cursor:pointer; background:var(--accent); }
+    button:hover { filter:brightness(.94); } button:disabled { opacity:.55; cursor:wait; }
+    .green { background:var(--green); } .red { background:var(--red); } .orange { background:var(--orange); } .dark { background:#344054; }
+    .field { margin:8px 0; font-size:12px; color:#475467; }
+    input { width:100%; padding:8px; border:1px solid #ccd3da; border-radius:5px; margin-top:4px; }
+    .location { border-top:1px solid #edf0f2; padding:8px 0; }
+    .location:first-of-type { border-top:0; }
+    .location strong { display:block; font-size:13px; }
+    .coords { color:#667085; font-size:10px; margin:3px 0 5px; }
+    .location button { padding:7px; font-size:11px; margin:2px 0; }
+    .status { font-size:12px; line-height:1.5; color:#475467; }
+    .status strong { color:#1769aa; }
+    .hint { font-size:11px; line-height:1.45; color:#667085; }
+    .leaflet-control-attribution { font-size:10px !important; background:rgba(255,255,255,.85) !important; }
+    .wp-number { background:#1769aa; color:white; border:2px solid white; border-radius:50%; width:25px; height:25px; line-height:21px; text-align:center; font-weight:bold; box-shadow:0 1px 4px #0008; }
+    @media(max-width:760px) { .panel { width:min(285px,calc(100vw - 24px)); max-height:42vh; } .panel.left { top:62px; } .panel.right { top:auto; bottom:10px; } .topbar { font-size:13px; } }
+  .route-list{margin:6px 0 10px 18px;padding:0;font-size:13px}.route-list li{margin:3px 0}
+</style>
+</head>
+<body>
+  <div class="topbar">PX4 SITL · MAVROS GROUND CONTROL STATION</div>
+  <div id="map"></div>
+
+  <aside class="panel left">
+    <section class="card">
+      <h3>Status Kendaraan</h3>
+      <div class="status" id="connection-status">Menunggu data MAVROS…</div>
+      <div class="telemetry" style="margin-top:9px">
+        <div class="metric"><b>Roll</b><span id="roll">0°</span></div>
+        <div class="metric"><b>Pitch</b><span id="pitch">0°</span></div>
+        <div class="metric"><b>Yaw</b><span id="yaw">0°</span></div>
+        <div class="metric"><b>Altitude</b><span id="alt">0 m</span></div>
+        <div class="metric"><b>Latitude</b><span id="lat">—</span></div>
+        <div class="metric"><b>Longitude</b><span id="lng">—</span></div>
+      </div>
+      <button class="dark" id="btn-center">PUSATKAN PETA KE DRONE</button>
+      <button class="dark" id="btn-follow">FOLLOW DRONE: OFF</button>
+    </section>
+    <section class="card">
+      <h3>Kontrol Penerbangan</h3>
+      <button class="green" id="btn-arm">ARM PX4</button>
+      <button class="red" id="btn-disarm">DISARM</button>
+      <button class="dark" id="btn-kill">EMERGENCY DISARM</button>
+      <button class="orange" id="btn-rtl">RETURN TO LAUNCH (RTL)</button>
+      <div class="field">Altitude takeoff (meter)<input id="takeoff-alt" type="number" min="1" max="120" value="10"></div>
+      <button id="btn-takeoff">TAKEOFF</button>
+      <button class="green" id="btn-land">LAND</button>
+    </section>
+  </aside>
+
+  <aside class="panel right">
+    <section class="card">
+      <h3>Pilih Tujuan</h3>
+      <div class="field">Altitude waypoint (meter)<input id="mission-alt" type="number" min="3" max="120" value="15"></div>
+      <div class="field">Kecepatan mission (m/s, 1–30)<input id="mission-speed" type="number" min="1" max="30" step="0.5" value="5"></div>
+      <div class="field">Lama di tiap checkpoint (detik)<input id="charge-wait" type="number" min="3" max="600" value="10"></div>
+      <div class="hint">Tekan tombol tujuan sesuai urutan kunjungan. Charging port disisipkan otomatis di antara dua tujuan.</div>
+      <div id="location-list"></div>
+    </section>
+    <section class="card">
+      <h3>Rute Mission</h3>
+      <ol id="route-list" class="route-list"><li class="hint">Belum ada tujuan dipilih.</li></ol>
+      <button class="dark" id="btn-undo">HAPUS TUJUAN TERAKHIR</button>
+      <button class="red" id="btn-clear-mission">HAPUS MISI</button>
+      <button id="btn-show-route">TAMPILKAN RUTE DI PETA</button>
+      <button class="orange" id="btn-start-mission">UPLOAD & START MISSION (AUTO)</button>
+      <p class="hint">Prasyarat: FCU connected dan GPS fix. Jika belum ARM, START akan mengunggah mission, pindah ke AUTO.MISSION, ARM otomatis, lalu takeoff otomatis. Drone mendarat di setiap checkpoint, menunggu, lalu takeoff ke checkpoint berikutnya. HAPUS MISI mengosongkan daftar ini sekaligus mission di autopilot.</p>
+      <div class="status" id="sequence-status"></div>
+      <div class="hint" id="px4-msgs"></div>
+      <div id="mission-result" class="status" aria-live="polite"></div>
+    </section>
+  </aside>
+
+<script>
+  const DESTINATIONS = {{ destinations|tojson }};
+  const CHARGING_PORTS = {{ charging_ports|tojson }};
+  const DEFAULT_CENTER = [-6.889, 107.610];
+  let firstFixCentered = false;
+  let map, droneMarker, followDrone = false, lastPosition = null, currentYaw = 0;
+  let routeLine, destMarkers = [], selected = [];   // selected = indeks DESTINATIONS sesuai urutan klik
+  const missionAltInput = document.getElementById('mission-alt');
+
+  function initMap() {
+    map = L.map('map', { zoomControl:true, attributionControl:true }).setView(DEFAULT_CENTER, 14);
+    // OpenStreetMap standard tiles. Keep the required OSM attribution visible.
+    const baseLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      minZoom: 2, maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+      crossOrigin: true
+    });
+    baseLayer.addTo(map);
+    baseLayer.on('tileerror', () => console.warn('Peta OSM gagal dimuat.'));
+    L.control.scale({ imperial:false }).addTo(map);
+    DESTINATIONS.forEach(p => {
+      const icon = L.divIcon({ className:'', html:'<div class="wp-number">H</div>', iconSize:[25,25], iconAnchor:[12,12] });
+      destMarkers.push(L.marker([p.lat,p.lon], {icon}).addTo(map).bindPopup(`<b>${p.name}</b>`));
+    });
+    CHARGING_PORTS.forEach(p => {
+      const icon = L.divIcon({ className:'', html:'<div class="wp-number" style="background:#2b8a3e">⚡</div>', iconSize:[25,25], iconAnchor:[12,12] });
+      L.marker([p.lat,p.lon], {icon}).addTo(map).bindPopup(`<b>${p.name}</b> (otomatis)`);
+    });
+    routeLine = L.polyline([], { color:'#e05a33', weight:4, opacity:.85, dashArray:'9 7' }).addTo(map);
+    map.fitBounds(L.latLngBounds([...DESTINATIONS,...CHARGING_PORTS].map(p=>[p.lat,p.lon])), {padding:[45,45]});
+    renderLocationButtons();
+  }
+
+  function renderLocationButtons() {
+    const root = document.getElementById('location-list');
+    DESTINATIONS.forEach((p,i) => {
+      const item = document.createElement('div'); item.className='location';
+      const title = document.createElement('strong'); title.textContent = p.name;
+      const coords = document.createElement('div'); coords.className='coords'; coords.textContent = `${p.lat}, ${p.lon}`;
+      const focus = document.createElement('button'); focus.className='dark'; focus.textContent='LIHAT DI PETA';
+      focus.addEventListener('click', () => { map.setView([p.lat,p.lon],17); destMarkers[i].openPopup(); });
+      const add = document.createElement('button'); add.textContent='TAMBAHKAN KE MISI';
+      add.addEventListener('click', () => {
+        if (selected.length && selected[selected.length-1] === i) { alert('Tujuan ini sudah menjadi tujuan terakhir.'); return; }
+        selected.push(i); refreshRoute();
+      });
+      item.append(title,coords,focus,add); root.appendChild(item);
+    });
+  }
+
+  async function refreshRoute() {
+    const list = document.getElementById('route-list');
+    if (!selected.length) {
+      list.innerHTML = '<li class="hint">Belum ada tujuan dipilih.</li>'; routeLine.setLatLngs([]); return;
+    }
+    try {
+      const r = await fetch('/api/mission/plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({indices:selected})});
+      const data = await r.json();
+      if (!data.success) throw new Error(data.message);
+      list.innerHTML = '';
+      data.route.forEach(p => {
+        const li = document.createElement('li');
+        li.textContent = p.kind === 'charging' ? `⚡ ${p.name} (otomatis)` : p.name;
+        list.appendChild(li);
+      });
+      routeLine.setLatLngs(data.route.map(p=>[p.lat,p.lon]));
+    } catch(e) { list.innerHTML = `<li class="hint">Gagal menyusun rute: ${e.message}</li>`; }
+  }
+
+  function readAltitude() {
+    const value = Number(missionAltInput.value);
+    if (!Number.isFinite(value) || value < 3 || value > 120) throw new Error('Altitude waypoint harus 3–120 meter.');
+    return value;
+  }
+
+  function readSpeed() {
+    const value = Number(document.getElementById('mission-speed').value);
+    if (!Number.isFinite(value) || value < 1 || value > 30) throw new Error('Kecepatan harus 1–30 m/s.');
+    return value;
+  }
+
+  async function postCommand(url, body={}) {
+    const buttons = [...document.querySelectorAll('button')];
+    try {
+      const response = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const result = await response.json();
+      const output = `${result.success ? 'BERHASIL: ' : 'GAGAL: '}${result.message}`;
+      document.getElementById('mission-result').textContent = output;
+      alert(output);
+      return result;
+    } catch(error) {
+      const message = `Tidak dapat menghubungi backend: ${error.message}`;
+      document.getElementById('mission-result').textContent = message;
+      alert(message);
+      return {success:false,message};
+    }
+  }
+
+  function bindCommand(id,url,bodyFn=()=>({})) {
+    document.getElementById(id).addEventListener('click', async () => {
+      try { await postCommand(url,bodyFn()); }
+      catch(error) { alert(error.message); }
+    });
+  }
+
+  bindCommand('btn-arm','/api/arm');
+  bindCommand('btn-disarm','/api/disarm');
+  bindCommand('btn-kill','/api/kill');
+  bindCommand('btn-rtl','/api/rtl');
+  bindCommand('btn-land','/api/land');
+  bindCommand('btn-takeoff','/api/takeoff',() => {
+    const altitude=Number(document.getElementById('takeoff-alt').value);
+    if (!Number.isFinite(altitude) || altitude<1 || altitude>120) throw new Error('Altitude takeoff harus 1–120 meter.');
+    return {altitude};
+  });
+
+  document.getElementById('btn-show-route').addEventListener('click', () => {
+    const pts = routeLine.getLatLngs();
+    if (pts.length) map.fitBounds(routeLine.getBounds(),{padding:[45,45]});
+  });
+  document.getElementById('btn-undo').addEventListener('click', () => { selected.pop(); refreshRoute(); });
+  document.getElementById('btn-clear-mission').addEventListener('click', async () => {
+    if (!confirm('Hapus seluruh daftar tujuan dan mission yang tersimpan di autopilot?')) return;
+    selected = []; refreshRoute();
+    await postCommand('/api/mission/clear');
+  });
+  document.getElementById('btn-start-mission').addEventListener('click', async () => {
+    if (!selected.length) { alert('Pilih minimal satu tujuan terlebih dahulu.'); return; }
+    if (!confirm('Kirim rute ini ke autopilot dan meminta mode AUTO? Drone akan ARM (bila belum) dan takeoff otomatis.')) return;
+    try { await postCommand('/api/mission/start',{indices:selected, altitude:readAltitude(), speed:readSpeed(), charge_wait:Number(document.getElementById('charge-wait').value)}); }
+    catch(error) { alert(error.message); }
+  });
+  document.getElementById('btn-follow').addEventListener('click', function(){
+    followDrone=!followDrone; this.textContent=`FOLLOW DRONE: ${followDrone?'ON':'OFF'}`;
+  });
+  document.getElementById('btn-center').addEventListener('click',()=>{if(lastPosition)map.setView(lastPosition,17);});
+
+  function setText(id,value){document.getElementById(id).textContent=value;}
+  function updateTelemetry(s) {
+    setText('connection-status',`FCU: ${s.connected?'CONNECTED':(s.state_topic?'DISCONNECTED (MAVROS aktif, PX4 belum terhubung)':'MAVROS TIDAK TERDETEKSI')} · ARM: ${s.armed?'YES':'NO'} · MODE: ${s.mode} · GPS: ${s.gps_fix?'FIX':'NO FIX'}${s.virtual_home?' · SITL VIRTUAL HOME (Dago)':''}`);
+    const f = (v,d=1,u='') => (v===null||v===undefined) ? '—' : `${Number(v).toFixed(d)}${u}`;
+    setText('roll', f(s.roll,1,'°')); setText('pitch', f(s.pitch,1,'°')); setText('yaw', f(s.yaw,1,'°'));
+    setText('alt', f(s.relative_altitude,2,' m'));
+    setText('sequence-status', s.sequence || '');
+    setText('px4-msgs', (s.px4_messages&&s.px4_messages.length) ? 'PX4: ' + s.px4_messages.join(' | ') : '');
+    setText('lat', f(s.latitude,7)); setText('lng', f(s.longitude,7));
+    if (s.yaw !== null && s.yaw !== undefined) currentYaw = s.yaw;
+    if (!s.gps_fix || s.latitude===null || (s.latitude===0 && s.longitude===0)) return;
+    lastPosition = [s.latitude, s.longitude];
+    if (!firstFixCentered) { firstFixCentered = true; map.setView(lastPosition, 16); }
+    const icon = L.divIcon({className:'',html:`<div style="font-size:23px;transform:rotate(${currentYaw}deg)">✈️</div>`,iconSize:[28,28],iconAnchor:[14,14]});
+    if (!droneMarker) droneMarker = L.marker(lastPosition,{icon}).addTo(map).bindPopup('Posisi drone');
+    else droneMarker.setLatLng(lastPosition).setIcon(icon);
+    if (followDrone) map.panTo(lastPosition);
+  }
+  // Telemetry diambil dari backend (/api/status) -> tidak butuh ROSBridge.
+  function pollStatus() {
+    fetch('/api/status').then(r=>r.json()).then(updateTelemetry)
+      .catch(()=>setText('connection-status','Backend status tidak tersedia.'));
+  }
+
+  initMap();
+  pollStatus();
+  setInterval(pollStatus,500);
+</script>
+</body>
+</html>
